@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Perbandingan Kemiripan Sekuens Protein (LCS)</title>
+  <link rel="stylesheet" href="style.css?v=2" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+  <div class="card">
+    <h2>Perbandingan Kemiripan Sekuens Protein (LCS)</h2>
+    <p>Pilih dua sekuens dari <strong>Kaggle DNA Sequence Dataset</strong> (Human, Chimpanzee, Dog &mdash; hasil translasi DNA ke protein) untuk dibandingkan, lalu uji ukuran masukan N.</p>
+    <div class="controls">
+      <div>
+        <label for="sekuensASelect">Sekuens 1 (A)</label>
+        <select id="sekuensASelect"></select>
+      </div>
+
+      <div>
+        <label for="sekuensBSelect">Sekuens 2 (B)</label>
+        <select id="sekuensBSelect"></select>
+      </div>
+
+      <div>
+        <label for="modeSelect">Mode Algoritma</label>
+        <select id="modeSelect">
+          <option value="keduanya">Keduanya (Iteratif &amp; Rekursif)</option>
+          <option value="iteratif">Iteratif</option>
+          <option value="rekursif">Rekursif</option>
+        </select>
+      </div>
+
+      <div>
+        <label for="inputN">Ukuran Masukan (N)</label>
+        <input type="number" id="inputN" value="3" min="1" max="10000" />
+      </div>
+    </div>
+
+    <div id="warningRekursif" class="warning-box">
+      Peringatan: awas N di atas 15 akan melewati algoritma rekursif karena waktu eksekusinya sangat lama.
+    </div>
+
+    <div class="actions" style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+      <button type="button" onclick="jalankanTunggal()">Bandingkan Ukuran N</button>
+      <button type="button" onclick="resetTampilan()" style="background: #64748b;">Reset</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Cuplikan Urutan Asam Amino yang Dibandingkan</h3>
+    <div id="ringkasanUrutan" class="info-box">Belum ada data yang diuji.</div>
+  </div>
+
+  <div class="card">
+    <h3>Tabel Hasil LCS &amp; Running Time</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Ukuran N</th>
+          <th>Panjang LCS</th>
+          <th>Kemiripan (%)</th>
+          <th>Iteratif (ms)</th>
+          <th>Rekursif (ms)</th>
+          <th>Keterangan</th>
+        </tr>
+      </thead>
+      <tbody id="tabelBody"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h3>Grafik Perbandingan Running Time</h3>
+    <canvas id="grafikChart" height="110"></canvas>
+  </div>
+
+  <script>
+    let chartInstance = null;
+
+    function cekPeringatan() {
+      const n = Number(document.getElementById("inputN").value);
+      const mode = document.getElementById("modeSelect").value;
+      const kotakWarning = document.getElementById("warningRekursif");
+
+      if (n > 15 && (mode === "rekursif" || mode === "keduanya")) {
+        kotakWarning.style.display = "block";
+      } else {
+        kotakWarning.style.display = "none";
+      }
+    }
+
+    function muatDaftarSekuens() {
+      fetch("/api/sekuens")
+        .then(function(res) { return res.json(); })
+        .then(function(daftar) {
+          const selectA = document.getElementById("sekuensASelect");
+          const selectB = document.getElementById("sekuensBSelect");
+          selectA.innerHTML = "";
+          selectB.innerHTML = "";
+
+          for (let i = 0; i < daftar.length; i++) {
+            const optA = document.createElement("option");
+            optA.value = daftar[i].nomor_baris;
+            optA.textContent = daftar[i].label;
+            selectA.appendChild(optA);
+
+            const optB = document.createElement("option");
+            optB.value = daftar[i].nomor_baris;
+            optB.textContent = daftar[i].label;
+            selectB.appendChild(optB);
+          }
+
+          if (daftar.length >= 402) {
+            selectA.value = daftar[1].nomor_baris;
+            selectB.value = daftar[401].nomor_baris;
+          } else if (daftar.length >= 2) {
+            selectA.value = daftar[0].nomor_baris;
+            selectB.value = daftar[1].nomor_baris;
+          }
+        });
+    }
+
+    function resetTampilan() {
+      document.getElementById("tabelBody").innerHTML = "";
+      document.getElementById("ringkasanUrutan").textContent = "Belum ada data yang diuji.";
+      if (chartInstance) {
+        chartInstance.destroy();
+        chartInstance = null;
+      }
+    }
+
+    function buatDeretUkuran(maxN) {
+      if (maxN <= 1) return "1";
+      const titik = [];
+      if (maxN <= 15) {
+        for (let i = 1; i <= maxN; i++) {
+          titik.push(i);
+        }
+      } else {
+        const awal = [1, 3, 5, 7, 9, 12, 15];
+        for (let i = 0; i < awal.length; i++) titik.push(awal[i]);
+        const langkah = Math.ceil((maxN - 15) / 5);
+        for (let v = 15 + langkah; v < maxN; v += langkah) titik.push(v);
+        titik.push(maxN);
+      }
+      return titik.join(",");
+    }
+
+    function renderHasil(data, modeAktif) {
+      const tbody = document.getElementById("tabelBody");
+      const ringkasan = document.getElementById("ringkasanUrutan");
+      tbody.innerHTML = "";
+
+      if (!data || data.length === 0) {
+        ringkasan.textContent = "Data tidak ditemukan.";
+        return;
+      }
+
+      const terakhir = data[data.length - 1];
+      ringkasan.innerHTML =
+        "<strong>" + terakhir.sekuens_a + "</strong>: [" + terakhir.contoh_a.join(", ") + " ...]<br>" +
+        "<strong>" + terakhir.sekuens_b + "</strong>: [" + terakhir.contoh_b.join(", ") + " ...]";
+
+      const labels = [];
+      const iterData = [];
+      const rekData = [];
+
+      if (data.length === 1) {
+        labels.push(0);
+        iterData.push(modeAktif === "rekursif" ? null : 0);
+        rekData.push(modeAktif === "iteratif" ? null : 0);
+      }
+
+      const iterAktif = modeAktif === "iteratif" || modeAktif === "keduanya";
+      const rekAktif = modeAktif === "rekursif" || modeAktif === "keduanya";
+
+      for (let i = 0; i < data.length; i++) {
+        const item = data[i];
+        const tr = document.createElement("tr");
+
+        const rekLewatTotal = item.rekursif_lewat && modeAktif === "rekursif";
+        const iterTeks = !iterAktif ? "-" : item.waktu_iter_ms.toFixed(6);
+        const rekTeks = (!rekAktif || item.rekursif_lewat) ? "-" : item.waktu_rek_ms.toFixed(6);
+        const lcsTeks = rekLewatTotal ? "-" : item.panjang_lcs;
+        const miripTeks = rekLewatTotal ? "-" : item.kemiripan_pers.toFixed(2) + "%";
+
+        let ketTeks = "Selesai";
+        if (rekLewatTotal) {
+          ketTeks = "Rekursif dilewati (N > batas aman)";
+        } else if (item.rekursif_lewat && modeAktif === "keduanya") {
+          ketTeks = "Iteratif selesai; rekursif dilewati (N > 15)";
+        }
+
+        tr.innerHTML =
+          "<td>" + item.ukuran_n + "</td>" +
+          "<td>" + lcsTeks + "</td>" +
+          "<td>" + miripTeks + "</td>" +
+          "<td>" + iterTeks + "</td>" +
+          "<td>" + rekTeks + "</td>" +
+          "<td>" + ketTeks + "</td>";
+        tbody.appendChild(tr);
+
+        labels.push(item.ukuran_n);
+        iterData.push(iterAktif ? item.waktu_iter_ms : null);
+        rekData.push((rekAktif && !item.rekursif_lewat) ? item.waktu_rek_ms : null);
+      }
+
+      const ctx = document.getElementById("grafikChart").getContext("2d");
+      if (chartInstance) {
+        chartInstance.destroy();
+      }
+
+      chartInstance = new Chart(ctx, {
+        type: "line",
+        data: {
+          labels: labels,
+          datasets: [
+            {
+              label: "Iteratif (ms)",
+              data: iterData,
+              borderColor: "#1f5eff",
+              backgroundColor: "#1f5eff",
+              borderWidth: 2.5,
+              pointRadius: 4,
+              spanGaps: true,
+              tension: 0.2
+            },
+            {
+              label: "Rekursif (ms)",
+              data: rekData,
+              borderColor: "#dc2626",
+              backgroundColor: "#dc2626",
+              borderWidth: 2.5,
+              pointRadius: 4,
+              spanGaps: true,
+              tension: 0.2
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          scales: {
+            x: { title: { display: true, text: "Ukuran Masukan (N)" } },
+            y: {
+              beginAtZero: true,
+              title: { display: true, text: "Running Time (ms)" }
+            }
+          }
+        }
+      });
+    }
+
+    function jalankanTunggal() {
+      const sekuensA = document.getElementById("sekuensASelect").value;
+      const sekuensB = document.getElementById("sekuensBSelect").value;
+      const n = Number(document.getElementById("inputN").value);
+      const mode = document.getElementById("modeSelect").value;
+      const daftarSizes = buatDeretUkuran(n);
+
+      const url = "/api/benchmark?sekuens_a=" + encodeURIComponent(sekuensA) +
+        "&sekuens_b=" + encodeURIComponent(sekuensB) +
+        "&sizes=" + encodeURIComponent(daftarSizes) +
+        "&mode=" + encodeURIComponent(mode);
+
+      fetch(url)
+        .then(function(res) { return res.json(); })
+        .then(function(data) { renderHasil(data, mode); });
+    }
+
+    document.getElementById("inputN").addEventListener("input", cekPeringatan);
+    document.getElementById("modeSelect").addEventListener("change", cekPeringatan);
+    cekPeringatan();
+    muatDaftarSekuens();
+  </script>
+</body>
+</html>
